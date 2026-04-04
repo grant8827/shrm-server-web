@@ -81,8 +81,8 @@ router.post('/', [
 
     // Create email content
     const emailContent = {
-      from: process.env.EMAIL_USER || 'admin@safehavenrestorationministries.com',
-      to: process.env.CONTACT_EMAIL || 'admin@safehavenrestorationministries.com',
+      from: process.env.EMAIL_USER || 'info@safehavenrestorationministries.com',
+      to: process.env.CONTACT_EMAIL || 'info@safehavenrestorationministries.com',
       subject: `SHRM Contact Form: ${getSubjectLabel(subject)}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
@@ -114,7 +114,7 @@ router.post('/', [
 
     // Auto-reply content
     const autoReplyContent = {
-      from: process.env.EMAIL_USER || 'admin@safehavenrestorationministries.com',
+      from: process.env.EMAIL_USER || 'info@safehavenrestorationministries.com',
       to: email,
       subject: 'Thank you for contacting SHRM - We\'ll be in touch soon',
       html: `
@@ -149,7 +149,7 @@ router.post('/', [
           <div style="margin: 30px 0;">
             <h3 style="color: #34495e;">Contact Information</h3>
             <p>
-              <strong>Email:</strong> admin@safehavenrestorationministries.com<br>
+              <strong>Email:</strong> info@safehavenrestorationministries.com<br>
               <strong>Website:</strong> safehavenrestorationministries.com
             </p>
           </div>

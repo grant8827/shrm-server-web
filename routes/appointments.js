@@ -46,7 +46,7 @@ const sendAppointmentEmails = async (appt) => {
 
     await transporter.sendMail({
       from: process.env.EMAIL_USER,
-      to: process.env.ADMIN_EMAIL || process.env.EMAIL_USER || 'admin@safehavenrestorationministries.com',
+      to: process.env.ADMIN_EMAIL || process.env.EMAIL_USER || 'info@safehavenrestorationministries.com',
       subject: 'SHRM - New Appointment Request',
       html: `
         <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
