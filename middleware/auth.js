@@ -1,54 +1,40 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const pool = require('../db/pool');
 
 module.exports = async (req, res, next) => {
-  // Get token from header
   const token = req.header('x-auth-token') || req.header('Authorization')?.replace('Bearer ', '');
 
-  // Check if no token
   if (!token) {
-    return res.status(401).json({ 
-      success: false, 
-      message: 'No token, authorization denied' 
-    });
+    return res.status(401).json({ success: false, message: 'No token, authorization denied' });
   }
 
   try {
-    // Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret');
-    
-    // Get user from database
-    const user = await User.findById(decoded.user.id);
+
+    const { rows } = await pool.query(
+      'SELECT id, role, email, first_name, last_name, is_active FROM users WHERE id = $1',
+      [decoded.user.id]
+    );
+    const user = rows[0];
+
     if (!user) {
-      return res.status(401).json({ 
-        success: false, 
-        message: 'User not found, authorization denied' 
-      });
+      return res.status(401).json({ success: false, message: 'User not found, authorization denied' });
+    }
+    if (!user.is_active) {
+      return res.status(401).json({ success: false, message: 'Account deactivated, authorization denied' });
     }
 
-    // Check if user is active
-    if (!user.isActive) {
-      return res.status(401).json({ 
-        success: false, 
-        message: 'Account deactivated, authorization denied' 
-      });
-    }
-
-    // Add user to request object
     req.user = {
-      id: user._id.toString(),
+      id: user.id,
       role: user.role,
       email: user.email,
-      firstName: user.firstName,
-      lastName: user.lastName
+      firstName: user.first_name,
+      lastName: user.last_name
     };
 
     next();
   } catch (error) {
     console.error('Auth middleware error:', error);
-    res.status(401).json({ 
-      success: false, 
-      message: 'Token is not valid' 
-    });
+    res.status(401).json({ success: false, message: 'Token is not valid' });
   }
 };

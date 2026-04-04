@@ -2,8 +2,17 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
-const User = require('../models/User');
+const pool = require('../db/pool');
 const router = express.Router();
+
+const signToken = (id, role) => new Promise((resolve, reject) => {
+  jwt.sign(
+    { user: { id, role } },
+    process.env.JWT_SECRET || 'fallback_secret',
+    { expiresIn: process.env.JWT_EXPIRE || '30d' },
+    (err, token) => err ? reject(err) : resolve(token)
+  );
+});
 
 // @route   POST /api/auth/register
 // @desc    Register a new user
@@ -18,64 +27,36 @@ router.post('/register', [
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Validation errors',
-        errors: errors.array() 
-      });
+      return res.status(400).json({ success: false, message: 'Validation errors', errors: errors.array() });
     }
 
     const { firstName, lastName, email, password, phone, role = 'client' } = req.body;
 
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'User with this email already exists' 
-      });
+    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+    if (existing.rows.length) {
+      return res.status(400).json({ success: false, message: 'User with this email already exists' });
     }
 
-    // Create new user
-    const user = new User({
-      firstName,
-      lastName,
-      email,
-      password,
-      phone,
-      role
-    });
+    const hashed = await bcrypt.hash(password, parseInt(process.env.BCRYPT_ROUNDS) || 12);
 
-    await user.save();
-
-    // Generate JWT token
-    const payload = {
-      user: {
-        id: user.id,
-        role: user.role
-      }
-    };
-
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET || 'fallback_secret',
-      { expiresIn: process.env.JWT_EXPIRE || '30d' },
-      (err, token) => {
-        if (err) throw err;
-        res.json({
-          success: true,
-          message: 'User registered successfully',
-          token,
-          user: user.toJSON()
-        });
-      }
+    const { rows } = await pool.query(
+      `INSERT INTO users (first_name, last_name, email, password, phone, role)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, first_name, last_name, email, phone, role, is_active, created_at`,
+      [firstName, lastName, email, hashed, phone || null, role]
     );
+    const user = rows[0];
+
+    const token = await signToken(user.id, user.role);
+
+    res.json({
+      success: true,
+      message: 'User registered successfully',
+      token,
+      user: { id: user.id, firstName: user.first_name, lastName: user.last_name, email: user.email, phone: user.phone, role: user.role }
+    });
   } catch (error) {
     console.error('Registration error:', error);
-    res.status(500).json({ 
-      success: false, 
-      message: 'Server error during registration' 
-    });
+    res.status(500).json({ success: false, message: 'Server error during registration' });
   }
 });
 
@@ -89,69 +70,40 @@ router.post('/login', [
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Validation errors',
-        errors: errors.array() 
-      });
+      return res.status(400).json({ success: false, message: 'Validation errors', errors: errors.array() });
     }
 
     const { email, password } = req.body;
 
-    // Check if user exists
-    const user = await User.findOne({ email }).select('+password');
-    if (!user) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Invalid credentials' 
-      });
-    }
-
-    // Check if user is active
-    if (!user.isActive) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Account is deactivated. Please contact support.' 
-      });
-    }
-
-    // Validate password
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Invalid credentials' 
-      });
-    }
-
-    // Generate JWT token
-    const payload = {
-      user: {
-        id: user.id,
-        role: user.role
-      }
-    };
-
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET || 'fallback_secret',
-      { expiresIn: process.env.JWT_EXPIRE || '30d' },
-      (err, token) => {
-        if (err) throw err;
-        res.json({
-          success: true,
-          message: 'Login successful',
-          token,
-          user: user.toJSON()
-        });
-      }
+    const { rows } = await pool.query(
+      'SELECT id, first_name, last_name, email, phone, role, password, is_active FROM users WHERE email = $1',
+      [email]
     );
+    const user = rows[0];
+
+    if (!user) {
+      return res.status(400).json({ success: false, message: 'Invalid credentials' });
+    }
+    if (!user.is_active) {
+      return res.status(400).json({ success: false, message: 'Account is deactivated. Please contact support.' });
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) {
+      return res.status(400).json({ success: false, message: 'Invalid credentials' });
+    }
+
+    const token = await signToken(user.id, user.role);
+
+    res.json({
+      success: true,
+      message: 'Login successful',
+      token,
+      user: { id: user.id, firstName: user.first_name, lastName: user.last_name, email: user.email, phone: user.phone, role: user.role }
+    });
   } catch (error) {
     console.error('Login error:', error);
-    res.status(500).json({ 
-      success: false, 
-      message: 'Server error during login' 
-    });
+    res.status(500).json({ success: false, message: 'Server error during login' });
   }
 });
 
@@ -160,34 +112,29 @@ router.post('/login', [
 // @access  Private
 router.get('/me', async (req, res) => {
   try {
-    const token = req.header('x-auth-token');
+    const token = req.header('x-auth-token') || req.header('Authorization')?.replace('Bearer ', '');
     if (!token) {
-      return res.status(401).json({ 
-        success: false, 
-        message: 'No token, authorization denied' 
-      });
+      return res.status(401).json({ success: false, message: 'No token, authorization denied' });
     }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret');
-    const user = await User.findById(decoded.user.id);
-    
+    const { rows } = await pool.query(
+      'SELECT id, first_name, last_name, email, phone, role, bio, is_active, created_at FROM users WHERE id = $1',
+      [decoded.user.id]
+    );
+    const user = rows[0];
+
     if (!user) {
-      return res.status(404).json({ 
-        success: false, 
-        message: 'User not found' 
-      });
+      return res.status(404).json({ success: false, message: 'User not found' });
     }
 
     res.json({
       success: true,
-      user: user.toJSON()
+      user: { id: user.id, firstName: user.first_name, lastName: user.last_name, email: user.email, phone: user.phone, role: user.role, bio: user.bio }
     });
   } catch (error) {
     console.error('Auth verification error:', error);
-    res.status(401).json({ 
-      success: false, 
-      message: 'Token is not valid' 
-    });
+    res.status(401).json({ success: false, message: 'Token is not valid' });
   }
 });
 

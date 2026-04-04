@@ -1,174 +1,150 @@
-const mongoose = require('mongoose');
-require('dotenv').config();
+const { Client } = require('pg');
 
-// Import your models
-const User = require('./models/User');
-const Appointment = require('./models/Appointment');
+const DATABASE_URL =
+  process.env.DATABASE_URL ||
+  'postgresql://postgres:cIEHVGVBrmKtceHzOhyiNeBNCOJxdWma@gondola.proxy.rlwy.net:16249/railway';
 
-// MongoDB Migration Script for SHRM Counseling Website
-console.log('🚀 Starting MongoDB Migration for SHRM...');
+console.log('🚀 Starting PostgreSQL Migration for SHRM...');
 
 const connectDB = async () => {
+  const client = new Client({
+    connectionString: DATABASE_URL,
+    ssl: { rejectUnauthorized: false }
+  });
+
   try {
-    console.log('📡 Connecting to MongoDB...');
-    await mongoose.connect(process.env.MONGODB_URI);
-    console.log('✅ MongoDB connected successfully');
-    
-    // Get database info
-    const db = mongoose.connection.db;
-    const collections = await db.listCollections().toArray();
-    console.log('📊 Database name:', db.databaseName);
-    console.log('📋 Existing collections:', collections.map(c => c.name));
-    
-    return db;
+    console.log('📡 Connecting to PostgreSQL...');
+    await client.connect();
+    console.log('✅ PostgreSQL connected successfully');
+    return client;
   } catch (error) {
-    console.error('❌ MongoDB connection failed:', error.message);
+    console.error('❌ PostgreSQL connection failed:', error.message);
     process.exit(1);
   }
 };
 
-const createIndexes = async () => {
-  try {
-    console.log('🔍 Creating database indexes...');
-    
-    // User model indexes
-    await User.createIndexes();
-    console.log('✅ User indexes created');
-    
-    // Appointment model indexes  
-    await Appointment.createIndexes();
-    console.log('✅ Appointment indexes created');
-    
-  } catch (error) {
-    console.error('❌ Error creating indexes:', error.message);
-  }
+const createUsersTable = async (client) => {
+  console.log('📋 Creating users table...');
+
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id                            SERIAL PRIMARY KEY,
+      first_name                    VARCHAR(100)  NOT NULL,
+      last_name                     VARCHAR(100)  NOT NULL,
+      email                         VARCHAR(255)  NOT NULL UNIQUE,
+      password                      VARCHAR(255)  NOT NULL,
+      phone                         VARCHAR(50),
+      date_of_birth                 DATE,
+      role                          VARCHAR(20)   NOT NULL DEFAULT 'client',
+      is_active                     BOOLEAN       NOT NULL DEFAULT TRUE,
+      profile_image                 VARCHAR(500),
+      bio                           TEXT,
+      specializations               TEXT[],
+      license_number                VARCHAR(100),
+      emergency_contact_name        VARCHAR(100),
+      emergency_contact_phone       VARCHAR(50),
+      emergency_contact_relationship VARCHAR(50),
+      email_notifications           BOOLEAN       DEFAULT TRUE,
+      sms_notifications             BOOLEAN       DEFAULT FALSE,
+      created_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+      updated_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+    );
+  `);
+  console.log('✅ users table created (or already exists)');
+
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+  `);
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_users_role ON users (role);
+  `);
+  console.log('✅ Indexes created on users');
 };
 
-const seedInitialData = async () => {
-  try {
-    console.log('🌱 Checking for initial data...');
-    
-    // Check if admin user exists
-    const adminExists = await User.findOne({ role: 'admin' });
-    if (!adminExists) {
-      console.log('👤 Creating default admin user...');
-      const bcrypt = require('bcryptjs');
-      const hashedPassword = await bcrypt.hash('admin123', 12);
-      
-      const adminUser = new User({
-        firstName: 'SHRM',
-        lastName: 'Administrator',
-        email: 'admin@safehavenrestorationministries.com',
-        password: hashedPassword,
-        role: 'admin',
-        phone: '(555) 123-4567',
-        isActive: true,
-        isEmailVerified: true
-      });
-      
-      await adminUser.save();
-      console.log('✅ Admin user created successfully');
-      console.log('📧 Email: admin@safehavenrestorationministries.com');
-      console.log('🔐 Password: admin123 (Change immediately!)');
-    } else {
-      console.log('✅ Admin user already exists');
-    }
-    
-    // Check if counselor user exists
-    const counselorExists = await User.findOne({ role: 'counselor' });
-    if (!counselorExists) {
-      console.log('👩‍⚕️ Creating default counselor user...');
-      const bcrypt = require('bcryptjs');
-      const hashedPassword = await bcrypt.hash('counselor123', 12);
-      
-      const counselorUser = new User({
-        firstName: 'Dr. Sarah',
-        lastName: 'Johnson',
-        email: 'counselor@safehavenrestorationministries.com',
-        password: hashedPassword,
-        role: 'counselor',
-        phone: '(555) 123-4568',
-        isActive: true,
-        isEmailVerified: true,
-        profile: {
-          specializations: ['Individual Counseling', 'Family Therapy', 'Trauma Recovery'],
-          bio: 'Licensed professional counselor with 10+ years of experience in faith-based counseling.',
-          education: ['M.A. in Clinical Psychology', 'Licensed Professional Counselor (LPC)'],
-          availability: {
-            monday: { start: '09:00', end: '17:00' },
-            tuesday: { start: '09:00', end: '17:00' },
-            wednesday: { start: '09:00', end: '17:00' },
-            thursday: { start: '09:00', end: '17:00' },
-            friday: { start: '09:00', end: '15:00' }
-          }
-        }
-      });
-      
-      await counselorUser.save();
-      console.log('✅ Counselor user created successfully');
-      console.log('📧 Email: counselor@safehavenrestorationministries.com');
-      console.log('🔐 Password: counselor123 (Change immediately!)');
-    } else {
-      console.log('✅ Counselor user already exists');
-    }
-    
-  } catch (error) {
-    console.error('❌ Error seeding initial data:', error.message);
-  }
+const createRequestAppointmentTable = async (client) => {
+  console.log('📋 Creating request_appointment table...');
+
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS request_appointment (
+      id                SERIAL PRIMARY KEY,
+      first_name        VARCHAR(100)  NOT NULL,
+      last_name         VARCHAR(100)  NOT NULL,
+      email             VARCHAR(255)  NOT NULL,
+      phone             VARCHAR(50),
+      service_type      VARCHAR(100)  NOT NULL,
+      appointment_date  DATE          NOT NULL,
+      start_time        TIME          NOT NULL,
+      end_time          TIME,
+      duration          INTEGER       DEFAULT 60,
+      status            VARCHAR(50)   NOT NULL DEFAULT 'scheduled',
+      session_type      VARCHAR(50)   NOT NULL DEFAULT 'in-person',
+      location          VARCHAR(255)  DEFAULT 'SHRM Office',
+      client_notes      TEXT,
+      cancel_reason     TEXT,
+      reminder_sent     BOOLEAN       DEFAULT FALSE,
+      created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+    );
+  `);
+  console.log('✅ request_appointment table created (or already exists)');
+
+  // Index on email for quick client lookups
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_request_appointment_email
+      ON request_appointment (email);
+  `);
+
+  // Index on appointment_date for scheduling queries
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_request_appointment_date
+      ON request_appointment (appointment_date);
+  `);
+
+  // Index on status for filtering
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_request_appointment_status
+      ON request_appointment (status);
+  `);
+
+  console.log('✅ Indexes created on request_appointment');
 };
 
-const verifyMigration = async () => {
-  try {
-    console.log('🔍 Verifying migration...');
-    
-    const userCount = await User.countDocuments();
-    const appointmentCount = await Appointment.countDocuments();
-    
-    console.log(`👥 Total users: ${userCount}`);
-    console.log(`📅 Total appointments: ${appointmentCount}`);
-    
-    // Test data operations
-    console.log('🧪 Testing data operations...');
-    
-    // Test user creation
-    const testUser = new User({
-      firstName: 'Test',
-      lastName: 'User',
-      email: `test${Date.now()}@example.com`,
-      password: 'hashedpassword',
-      role: 'client'
+const verifyMigration = async (client) => {
+  console.log('🔍 Verifying migration...');
+
+  for (const tableName of ['users', 'request_appointment']) {
+    const result = await client.query(`
+      SELECT column_name, data_type
+      FROM information_schema.columns
+      WHERE table_name = $1
+      ORDER BY ordinal_position;
+    `, [tableName]);
+    console.log(`📊 ${tableName} columns:`);
+    result.rows.forEach((row) => {
+      console.log(`  · ${row.column_name} (${row.data_type})`);
     });
-    
-    await testUser.save();
-    console.log('✅ User creation test passed');
-    
-    // Clean up test user
-    await User.findByIdAndDelete(testUser._id);
-    console.log('✅ User deletion test passed');
-    
-    console.log('🎉 Migration verification completed successfully!');
-    
-  } catch (error) {
-    console.error('❌ Migration verification failed:', error.message);
   }
+
+  console.log('🎉 Migration verification complete!');
 };
 
 const runMigration = async () => {
+  let client;
   try {
-    const db = await connectDB();
-    await createIndexes();
-    await seedInitialData();
-    await verifyMigration();
-    
-    console.log('🎉 MongoDB migration completed successfully!');
-    console.log('🔗 Database URL:', process.env.MONGODB_URI.replace(/\/\/.*@/, '//***:***@'));
+    client = await connectDB();
+    await createUsersTable(client);
+    await createRequestAppointmentTable(client);
+    await verifyMigration(client);
+    console.log('🎉 PostgreSQL migration completed successfully!');
     console.log('📊 Database ready for SHRM Counseling Website');
-    
   } catch (error) {
     console.error('❌ Migration failed:', error.message);
+    process.exit(1);
   } finally {
-    await mongoose.connection.close();
-    console.log('🔌 Database connection closed');
+    if (client) {
+      await client.end();
+      console.log('🔌 Database connection closed');
+    }
   }
 };
 

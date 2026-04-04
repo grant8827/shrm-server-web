@@ -1,8 +1,8 @@
 const express = require('express');
-const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const pool = require('./db/pool');
 require('dotenv').config();
 
 const app = express();
@@ -49,25 +49,12 @@ app.use(cors({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// MongoDB connection with better error handling
-mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/shrm_counseling')
-.then(() => console.log('MongoDB connected successfully'))
-.catch(err => {
-  console.error('MongoDB connection error:', err);
+// PostgreSQL connection test
+pool.query('SELECT 1').then(() => {
+  console.log('PostgreSQL connected successfully');
+}).catch(err => {
+  console.error('PostgreSQL connection error:', err.message);
   process.exit(1);
-});
-
-// Handle MongoDB connection events
-mongoose.connection.on('error', err => {
-  console.error('MongoDB connection error:', err);
-});
-
-mongoose.connection.on('disconnected', () => {
-  console.log('MongoDB disconnected');
-});
-
-mongoose.connection.on('reconnected', () => {
-  console.log('MongoDB reconnected');
 });
 
 // Error handling wrapper for routes
@@ -123,7 +110,7 @@ app.use('*', (req, res) => {
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`SHRM Counseling Server running on port ${PORT}`);
   console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
-  console.log(`MongoDB URI configured: ${process.env.MONGODB_URI ? 'Yes' : 'No'}`);
+  console.log(`PostgreSQL configured: ${process.env.DATABASE_URL ? 'Yes' : 'No'}`);
   console.log(`Email configured: ${process.env.EMAIL_HOST ? 'Yes' : 'No'}`);
   console.log(`Server URL: http://0.0.0.0:${PORT}`);
 });
@@ -131,33 +118,22 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 // Graceful shutdown handling
 const gracefulShutdown = (signal) => {
   console.log(`Received ${signal}. Starting graceful shutdown...`);
-  
-  // Check if server is actually running before trying to close it
-  if (server.listening) {
-    server.close((err) => {
-      if (err) {
-        console.error('Error during server shutdown:', err);
-      } else {
-        console.log('HTTP server closed.');
-      }
-      closeMongoAndExit();
-    });
-  } else {
-    console.log('Server was not running.');
-    closeMongoAndExit();
-  }
-};
 
-// Helper function to close MongoDB and exit
-const closeMongoAndExit = () => {
-  if (mongoose.connection.readyState !== 0) {
-    mongoose.connection.close(() => {
-      console.log('MongoDB connection closed.');
+  const done = () => {
+    pool.end(() => {
+      console.log('PostgreSQL pool closed.');
       process.exit(0);
     });
+  };
+
+  if (server.listening) {
+    server.close((err) => {
+      if (err) console.error('Error during server shutdown:', err);
+      else console.log('HTTP server closed.');
+      done();
+    });
   } else {
-    console.log('MongoDB connection already closed.');
-    process.exit(0);
+    done();
   }
 };
 
@@ -183,7 +159,7 @@ process.on('uncaughtException', (error) => {
   if (error.code === 'EADDRINUSE') {
     console.error('Port is already in use. Try a different port.');
   } else if (error.code === 'ECONNREFUSED') {
-    console.error('Database connection refused. Check MongoDB connection.');
+    console.error('Database connection refused. Check PostgreSQL connection.');
   }
   
   gracefulShutdown('uncaughtException');
