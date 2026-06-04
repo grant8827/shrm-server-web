@@ -8,6 +8,50 @@ require('dotenv').config();
 const app = express();
 const PORT = process.env.PORT || 8080;
 
+const ensureRequestAppointmentSchema = async () => {
+  // Keep production writable even if older DB revisions are deployed.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS request_appointment (
+      id                SERIAL PRIMARY KEY,
+      first_name        VARCHAR(100)  NOT NULL,
+      last_name         VARCHAR(100)  NOT NULL,
+      email             VARCHAR(255)  NOT NULL,
+      phone             VARCHAR(50),
+      service_type      VARCHAR(100)  NOT NULL,
+      appointment_date  DATE          NOT NULL,
+      start_time        TIME          NOT NULL,
+      end_time          TIME,
+      duration          INTEGER       DEFAULT 60,
+      status            VARCHAR(50)   NOT NULL DEFAULT 'scheduled',
+      session_type      VARCHAR(50)   NOT NULL DEFAULT 'in-person',
+      location          VARCHAR(255)  DEFAULT 'SHRM Office',
+      client_notes      TEXT,
+      cancel_reason     TEXT,
+      reminder_sent     BOOLEAN       DEFAULT FALSE,
+      created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+      updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS first_name VARCHAR(100) NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS last_name VARCHAR(100) NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS email VARCHAR(255) NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS phone VARCHAR(50)`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS service_type VARCHAR(100) NOT NULL DEFAULT 'individual-counseling'`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS appointment_date DATE NOT NULL DEFAULT CURRENT_DATE`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS start_time TIME NOT NULL DEFAULT '09:00'`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS end_time TIME`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS duration INTEGER DEFAULT 60`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS status VARCHAR(50) NOT NULL DEFAULT 'scheduled'`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS session_type VARCHAR(50) NOT NULL DEFAULT 'in-person'`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS location VARCHAR(255) DEFAULT 'SHRM Office'`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS client_notes TEXT`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS cancel_reason TEXT`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
+};
+
 // Trust proxy for Railway deployment
 app.set('trust proxy', 1);
 
@@ -52,6 +96,14 @@ app.use(express.urlencoded({ extended: true }));
 // PostgreSQL connection test
 pool.query('SELECT 1').then(() => {
   console.log('PostgreSQL connected successfully');
+
+  ensureRequestAppointmentSchema()
+    .then(() => {
+      console.log('request_appointment schema verified');
+    })
+    .catch((err) => {
+      console.error('request_appointment schema verification failed:', err.message);
+    });
 }).catch(err => {
   console.error('PostgreSQL connection error:', err.message);
   process.exit(1);

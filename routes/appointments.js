@@ -137,7 +137,15 @@ router.post('/', [
       appointment
     });
   } catch (error) {
-    console.error('Appointment creation error:', error);
+    console.error('Appointment creation error:', {
+      message: error.message,
+      code: error.code,
+      detail: error.detail,
+      hint: error.hint,
+      table: error.table,
+      column: error.column,
+      constraint: error.constraint
+    });
     res.status(500).json({ success: false, message: 'Error processing appointment request' });
   }
 });
