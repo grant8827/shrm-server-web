@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const { body, validationResult } = require('express-validator');
 const nodemailer = require('nodemailer');
 const pool = require('../db/pool');
@@ -15,6 +16,54 @@ const createTransporter = () =>
     auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
     tls: { rejectUnauthorized: false }
   });
+
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+const createEmailConfirmationToken = () => {
+  const token = crypto.randomBytes(32).toString('hex');
+  return {
+    token,
+    tokenHash: hashToken(token)
+  };
+};
+
+const getApiOrigin = (req) =>
+  process.env.PUBLIC_API_URL ||
+  process.env.API_URL ||
+  `${req.protocol}://${req.get('host')}`;
+
+const sendEmailConfirmationEmail = async (appt, confirmationUrl) => {
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    console.log('⚠️ Email configuration not found for appointment email confirmation');
+    return;
+  }
+
+  try {
+    const transporter = createTransporter();
+
+    await transporter.sendMail({
+      from: process.env.EMAIL_USER,
+      to: appt.email,
+      subject: 'SHRM - Confirm Your Email',
+      html: `
+        <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
+          <h2 style="color:#3c4535;border-bottom:2px solid #fac800;padding-bottom:10px;">Confirm Your Email</h2>
+          <p>Dear ${appt.first_name} ${appt.last_name},</p>
+          <p>Thank you for requesting an appointment with Safe Haven Restoration Ministries. Please confirm your email address so we can send your appointment request to our team.</p>
+          <p style="margin:30px 0;">
+            <a href="${confirmationUrl}" style="background:#3c4535;color:#ffffff;padding:14px 22px;text-decoration:none;border-radius:6px;font-weight:bold;display:inline-block;">Confirm My Email</a>
+          </p>
+          <p>This confirmation link will expire in 24 hours.</p>
+          <p>If you did not request an appointment, you can ignore this email.</p>
+          <p>Blessings,<br>The SHRM Team</p>
+        </div>`
+    });
+    console.log('✅ Appointment email confirmation sent');
+  } catch (err) {
+    console.error('❌ Failed to send appointment email confirmation:', err.message);
+    throw err;
+  }
+};
 
 const sendAppointmentEmails = async (appt) => {
   if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
@@ -114,26 +163,31 @@ router.post('/', [
       sessionType, reasonForCounseling, additionalInfo
     } = req.body;
 
+    const { token, tokenHash } = createEmailConfirmationToken();
+
     const { rows } = await pool.query(
       `INSERT INTO request_appointment
         (first_name, last_name, email, phone, service_type, appointment_date,
-         start_time, end_time, session_type, client_notes, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'scheduled')
+         start_time, end_time, session_type, client_notes, status,
+         email_confirmation_token, email_confirmation_expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending_email_confirmation',$11,NOW() + INTERVAL '24 hours')
        RETURNING *`,
       [
         firstName, lastName, email, phone,
         serviceType, preferredDate, preferredTime,
         addHour(preferredTime), sessionType,
-        [reasonForCounseling, additionalInfo].filter(Boolean).join(' | ') || null
+        [reasonForCounseling, additionalInfo].filter(Boolean).join(' | ') || null,
+        tokenHash
       ]
     );
     const appointment = rows[0];
 
-    await sendAppointmentEmails(appointment);
+    const confirmationUrl = `${getApiOrigin(req)}/api/appointments/confirm-email/${token}`;
+    await sendEmailConfirmationEmail(appointment, confirmationUrl);
 
     res.json({
       success: true,
-      message: 'Appointment request submitted successfully. We will contact you within 24 hours to confirm.',
+      message: 'Please check your email and click the confirmation button. Your appointment request will be sent after your email is confirmed.',
       appointment
     });
   } catch (error) {
@@ -147,6 +201,57 @@ router.post('/', [
       constraint: error.constraint
     });
     res.status(500).json({ success: false, message: 'Error processing appointment request' });
+  }
+});
+
+// @route   GET /api/appointments/confirm-email/:token
+// @desc    Confirm appointment requester email, then notify admin and user
+// @access  Public
+router.get('/confirm-email/:token', async (req, res) => {
+  try {
+    const tokenHash = hashToken(req.params.token || '');
+
+    const { rows } = await pool.query(
+      `UPDATE request_appointment
+       SET email_confirmed = TRUE,
+           email_confirmed_at = NOW(),
+           email_confirmation_token = NULL,
+           email_confirmation_expires_at = NULL,
+           status = 'scheduled',
+           updated_at = NOW()
+       WHERE email_confirmation_token = $1
+         AND email_confirmed = FALSE
+         AND email_confirmation_expires_at > NOW()
+       RETURNING *`,
+      [tokenHash]
+    );
+
+    if (!rows.length) {
+      return res.status(400).send(`
+        <div style="font-family:Arial,sans-serif;max-width:640px;margin:60px auto;padding:0 20px;color:#3c4535;">
+          <h1>Email confirmation link is invalid or expired</h1>
+          <p>Please submit your appointment request again if you still need to schedule an appointment.</p>
+        </div>
+      `);
+    }
+
+    await sendAppointmentEmails(rows[0]);
+
+    res.send(`
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:60px auto;padding:0 20px;color:#3c4535;">
+        <h1>Email confirmed</h1>
+        <p>Your appointment request has been sent. You will receive a confirmation email shortly.</p>
+        <p>You may close this window.</p>
+      </div>
+    `);
+  } catch (error) {
+    console.error('Appointment email confirmation error:', error);
+    res.status(500).send(`
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:60px auto;padding:0 20px;color:#3c4535;">
+        <h1>Confirmation error</h1>
+        <p>Sorry, there was an error confirming your email. Please try again later.</p>
+      </div>
+    `);
   }
 });
 
@@ -195,7 +300,7 @@ router.get('/:id', auth, async (req, res) => {
 // @desc    Update appointment status
 // @access  Private (counselor/admin only)
 router.put('/:id/status', [auth,
-  body('status').isIn(['scheduled', 'confirmed', 'in-progress', 'completed', 'cancelled', 'no-show'])
+  body('status').isIn(['pending_email_confirmation', 'scheduled', 'confirmed', 'in-progress', 'completed', 'cancelled', 'no-show'])
     .withMessage('Valid status is required')
 ], async (req, res) => {
   try {

@@ -26,6 +26,10 @@ const ensureRequestAppointmentSchema = async () => {
       session_type      VARCHAR(50)   NOT NULL DEFAULT 'in-person',
       location          VARCHAR(255)  DEFAULT 'SHRM Office',
       client_notes      TEXT,
+      email_confirmed   BOOLEAN       NOT NULL DEFAULT FALSE,
+      email_confirmed_at TIMESTAMPTZ,
+      email_confirmation_token VARCHAR(128),
+      email_confirmation_expires_at TIMESTAMPTZ,
       cancel_reason     TEXT,
       reminder_sent     BOOLEAN       DEFAULT FALSE,
       created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
@@ -46,10 +50,15 @@ const ensureRequestAppointmentSchema = async () => {
   await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS session_type VARCHAR(50) NOT NULL DEFAULT 'in-person'`);
   await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS location VARCHAR(255) DEFAULT 'SHRM Office'`);
   await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS client_notes TEXT`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS email_confirmed BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS email_confirmed_at TIMESTAMPTZ`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS email_confirmation_token VARCHAR(128)`);
+  await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS email_confirmation_expires_at TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS cancel_reason TEXT`);
   await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE`);
   await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
   await pool.query(`ALTER TABLE request_appointment ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_request_appointment_email_confirmation_token ON request_appointment(email_confirmation_token)`);
 };
 
 // Trust proxy for Railway deployment

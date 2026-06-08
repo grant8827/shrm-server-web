@@ -80,6 +80,10 @@ const createRequestAppointmentTable = async (client) => {
       session_type      VARCHAR(50)   NOT NULL DEFAULT 'in-person',
       location          VARCHAR(255)  DEFAULT 'SHRM Office',
       client_notes      TEXT,
+      email_confirmed   BOOLEAN       NOT NULL DEFAULT FALSE,
+      email_confirmed_at TIMESTAMPTZ,
+      email_confirmation_token VARCHAR(128),
+      email_confirmation_expires_at TIMESTAMPTZ,
       cancel_reason     TEXT,
       reminder_sent     BOOLEAN       DEFAULT FALSE,
       created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
@@ -104,6 +108,11 @@ const createRequestAppointmentTable = async (client) => {
   await client.query(`
     CREATE INDEX IF NOT EXISTS idx_request_appointment_status
       ON request_appointment (status);
+  `);
+
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_request_appointment_email_confirmation_token
+      ON request_appointment (email_confirmation_token);
   `);
 
   console.log('✅ Indexes created on request_appointment');
